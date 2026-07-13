@@ -26,7 +26,8 @@ public class GreetingControllerTests {
     public void noParamGreetingShouldReturnDefaultMessage() throws Exception {
 
         this.mockMvc.perform(get("/sayhi")).andDo(print()).andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").value("Hello, World!"));
+                .andExpect(jsonPath("$.content")
+        .value("Hello, World! Welcome to DevOps CI/CD Project. Developed by Vishal Dalawai"));
     }
 
     @Test
@@ -34,7 +35,8 @@ public class GreetingControllerTests {
 
         this.mockMvc.perform(get("/sayhi").param("name", "Spring Community"))
                 .andDo(print()).andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").value("Hello, Spring Community!"));
+                .andExpect(jsonPath("$.content")
+        .value("Hello, Spring Community! Welcome to DevOps CI/CD Project. Developed by Vishal Dalawai"));
     }
 
 }

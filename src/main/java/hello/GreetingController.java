@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class GreetingController {
 
-    private static final String template = "Hello, %s!";
+    private static final String template = "Hello, %s! Welcome to DevOps CI/CD Project. Developed by Vishal Dalawai";
     public long counter=100;
 
 
