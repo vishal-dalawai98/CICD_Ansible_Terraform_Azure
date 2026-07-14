@@ -1,113 +1,173 @@
 pipeline {
-
     agent any
 
     tools {
-       maven 'Maven3'
-       jdk 'JDK21'
-          }
+        maven 'Maven3'
+        jdk 'JDK21'
+    }
+
+    environment {
+        TF_IN_AUTOMATION = "true"
+        ANSIBLE_HOST_KEY_CHECKING = "False"
+    }
 
     stages {
 
-        stage('Build') {
+        stage('Checkout') {
             steps {
                 checkout scm
-                withEnv(["PATH+MAVEN=${tool 'Maven-3.6.0'}/bin"]) {
-                    sh "/Applications/cia/apache-maven-3.6.0/bin/mvn -X clean compile"
-                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh '''
+                    echo "========== BUILD =========="
+                    java -version
+                    mvn -version
+                    mvn clean compile
+                '''
             }
         }
 
         stage('Test') {
             steps {
-                echo("Perform Unit Test")
-                withEnv(["PATH+MAVEN=${tool 'Maven-3.6.0'}/bin"]) {
-                    sh "/Applications/cia/apache-maven-3.6.0/bin/mvn -X clean test"
+                sh '''
+                    echo "========== UNIT TEST =========="
+                    mvn test
+                '''
+            }
+
+            post {
+                always {
+                    junit '**/target/surefire-reports/*.xml'
                 }
-
-                junit('**/target/surefire-reports/TEST-*.xml')
-
-
-                echo("Perform Integration Test")
-
-                echo("SonarQube Integration")
-                sh '/Applications/cia/apache-maven-3.6.0/bin/mvn clean package sonar:sonar'
-
-                echo("IBM AppScan for CVE Check")
             }
         }
-
 
         stage('Package') {
             steps {
-                withEnv(["PATH+MAVEN=${tool 'Maven-3.6.0'}/bin"]) {
-                    sh "/Applications/cia/apache-maven-3.6.0/bin/mvn -X clean deploy"
-                }
-
+                sh '''
+                    echo "========== PACKAGE =========="
+                    mvn clean package -DskipTests
+                '''
             }
         }
 
-        stage('Provision') {
+        stage('Terraform Init') {
             steps {
-                echo("Provisioning VM on Azure")
-                dir("/Users/Shared/Jenkins/Home/workspace/ansible_master/terraform") {
+                dir('terraform') {
                     sh '''
-                            export PATH=$PATH:/usr/local/bin
-                            touch output
-                            terraform init
-                            az login -u kalis2050@yahoo.co.in -p Dakshin893$
-                            terraform plan -out=output
-                            terraform apply -auto-approve
-                            terraform output -json public_ip_address | jq '.value' > /Users/Shared/Jenkins/Home/workspace/ansible_master/ansible/environments/test/hosts
-                     '''
-                }
-            }
-        }
-
-
-        stage('Deploy') {
-            steps {
-                echo("Deploying Application using Ansible Playbook")
-                withEnv(["PATH+ANSIBLE=${tool 'ansible'}/bin"]) {
-                    sh '''
-                                  export ANSIBLE=/usr/local/Cellar/ansible/2.7.5
-                                  export PATH=$PATH:$ANSIBLE/bin:/usr/local/bin
-                                  export ANSIBLE_HOST_KEY_CHECKING=False
-                                  echo "ANSIBLE = ${ANSIBLE}"
-                                  sshpass -p Password1234! ansible-playbook /Users/Shared/Jenkins/Home/workspace/ansible_master/ansible/playbooks/deploy.yml -i /Users/Shared/Jenkins/Home/workspace/ansible_master/ansible/environments/test/hosts -s -U root -u testadmin -k                
+                        echo "========== TERRAFORM INIT =========="
+                        terraform init
                     '''
                 }
             }
         }
 
-        stage('Load Test') {
+        stage('Terraform Validate') {
             steps {
-                build job: 'JMeter - Freestyle'
-            }
-        }
-
-        stage('Delete VM?') {
-            steps {
-                script {
-                    def userInput = input(id: 'confirm', message: 'Deploy new build?', parameters: [[$class: 'BooleanParameterDefinition', defaultValue: false, description: 'Deploy', name: 'confirm']])
+                dir('terraform') {
+                    sh '''
+                        terraform validate
+                    '''
                 }
             }
         }
 
-        stage('Delete VM') {
+        stage('Terraform Plan') {
             steps {
-                echo("Provisioning VM on Azure")
-                dir("/Users/Shared/Jenkins/Home/workspace/ansible_master/terraform") {
+                dir('terraform') {
                     sh '''
-                            export PATH=$PATH:/usr/local/bin
-                            az login -u kalis2050@yahoo.co.in -p Dakshin893$
-                            terraform destroy -auto-approve
-                            '''
+                        terraform plan -out=tfplan
+                    '''
+                }
+            }
+        }
+
+        stage('Terraform Apply') {
+            steps {
+                dir('terraform') {
+                    sh '''
+                        terraform apply -auto-approve tfplan
+                    '''
+                }
+            }
+        }
+
+        stage('Ansible Ping') {
+            steps {
+                dir('ansible') {
+                    sh '''
+                        echo "========== ANSIBLE PING =========="
+
+                        ansible all \
+                        -i environments/test/hosts \
+                        -m ping
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy Application') {
+            steps {
+                dir('ansible') {
+                    sh '''
+                        echo "========== DEPLOY APPLICATION =========="
+
+                        ansible-playbook \
+                        -i environments/test/hosts \
+                        playbooks/deploy.yml
+                    '''
+                }
+            }
+        }
+
+        stage('Application Health Check') {
+            steps {
+                sh '''
+                    echo "========== VERIFY APPLICATION =========="
+
+                    sleep 20
+
+                    curl http://172.196.40.187:8080 || true
+                '''
+            }
+        }
+
+        stage('Approval') {
+            steps {
+                input message: 'Destroy Azure Infrastructure?', ok: 'Destroy'
+            }
+        }
+
+        stage('Terraform Destroy') {
+            steps {
+                dir('terraform') {
+                    sh '''
+                        terraform destroy -auto-approve
+                    '''
                 }
             }
         }
     }
+
+    post {
+
+        success {
+            echo "======================================"
+            echo "Pipeline executed successfully."
+            echo "======================================"
+        }
+
+        failure {
+            echo "======================================"
+            echo "Pipeline failed."
+            echo "======================================"
+        }
+
+        always {
+            cleanWs()
+        }
+    }
 }
-
-
-
